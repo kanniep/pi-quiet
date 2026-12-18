@@ -1,0 +1,11 @@
+{
+  "name": "pi-quiet",
+  "version": "0.1.0",
+  "description": "Quiet pi TUI: one-line codemode rows and a per-round summary strip (turns, time, tokens, cache hit, cost).",
+  "type": "module",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "git+https://github.com/kanniep/pi-quiet.git" },
+  "keywords": ["pi-package", "pi-extension", "pi", "tui"],
+  "pi": { "extensions": ["./compact-codemode.ts", "./round-summary.ts"] },
+  "engines": { "node": ">=22.19.0" }
+}
