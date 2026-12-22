@@ -73,7 +73,7 @@ class SummaryStrip implements Component {
 			return [this.bg(truncateToWidth(padded, width))];
 		}
 		const rw = visibleWidth(this.right);
-		const left = truncateToWidth(this.left, Math.max(0, width - rw - 1));
+		const left = truncateToWidth(this.left, Math.max(0, width - rw - 1)).replace(/\x1b\[0?m/g, "\x1b[22;23;24;27;29;39m");
 		const gap = Math.max(1, width - visibleWidth(left) - rw);
 		return [this.bg(left + " ".repeat(gap) + this.right)];
 	}

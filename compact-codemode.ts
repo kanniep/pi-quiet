@@ -4,15 +4,15 @@
  * A codemode row is large even collapsed: ~10 lines of script, the last 8
  * nested calls, and 5 lines of output. This renderer shrinks it to one line:
  *
- *   collapsed:  codemode (14 lines)          ->  ✓ 12 calls · $0.02
+ *   collapsed:  codemode (14 code lines)     ->  ✓ 12 calls · 34 output lines · $0.02
  *   expanded (ctrl+o): full script, every nested call with args/errors, full output.
  *
- * The call line carries a right-aligned start timestamp (time-only for today).
+ * Call lines carry a right-aligned start timestamp; result lines carry completion time (time-only for today).
  * Other tools are untouched (delegates to next()).
  */
 
 import type { CodemodeToolDetails, ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { truncateToWidth, visibleWidth, type Component } from "@earendil-works/pi-tui";
+import { truncateToWidth, visibleWidth, wrapTextWithAnsi, type Component } from "@earendil-works/pi-tui";
 
 const SCRIPT_HEADER = /^Script (completed|failed)\nWall time [\d.]+ seconds\nOutput:\n$/;
 
@@ -49,6 +49,12 @@ function fmtTimestamp(ms: number, now: number = Date.now()): string {
 	return sameDay ? time : `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${time}`;
 }
 
+/** Reset foreground/text attributes without clearing an outer Box background. */
+const SGR_RESET_NO_BG = "\x1b[22;23;24;27;29;39m";
+function preserveBg(s: string): string {
+	return s.replace(/\x1b\[0?m/g, SGR_RESET_NO_BG);
+}
+
 /** Lines with an optional right-aligned label on the first line, optionally background-filled. */
 class TimestampRow implements Component {
 	constructor(
@@ -58,17 +64,20 @@ class TimestampRow implements Component {
 	) {}
 	invalidate() {}
 	render(width: number): string[] {
-		if (!this.right) {
-			const out = this.lines.map((line) => truncateToWidth(line, width));
-			return this.bg ? out.map((l) => this.bg!(l)) : out;
+		const rw = this.right ? visibleWidth(this.right) : 0;
+		const out: string[] = [];
+		for (let i = 0; i < this.lines.length; i++) {
+			const clean = preserveBg(this.lines[i].replace(/\t/g, "   "));
+			if (i === 0 && this.right) {
+				const left = preserveBg(truncateToWidth(clean, Math.max(0, width - rw - 1)));
+				const gap = Math.max(1, width - visibleWidth(left) - rw);
+				out.push(left + " ".repeat(gap) + this.right);
+			} else if (i === 0) {
+				out.push(preserveBg(truncateToWidth(clean, width)));
+			} else {
+				out.push(...wrapTextWithAnsi(clean, width));
+			}
 		}
-		const rw = visibleWidth(this.right);
-		const out = this.lines.map((line, i) => {
-			if (i > 0) return truncateToWidth(line, width);
-			const left = truncateToWidth(line, Math.max(0, width - rw - 1));
-			const gap = Math.max(1, width - visibleWidth(left) - rw);
-			return left + " ".repeat(gap) + this.right;
-		});
 		return this.bg ? out.map((l) => this.bg!(l)) : out;
 	}
 }
@@ -81,7 +90,8 @@ function fmtDuration(ms?: number): string {
 	if (ms === undefined) return "";
 	if (ms < 1000) return `${Math.round(ms)}ms`;
 	if (ms < 60000) return `${(ms / 1000).toFixed(1)}s`;
-	return `${Math.floor(ms / 60000)}m${Math.round((ms % 60000) / 1000)}s`;
+	const totalSec = Math.round(ms / 1000);
+	return `${Math.floor(totalSec / 60)}m${totalSec % 60}s`;
 }
 
 function statusIcon(status: string, theme: any): string {
@@ -98,6 +108,14 @@ function statusIcon(status: string, theme: any): string {
 }
 
 export default function (pi: ExtensionAPI) {
+	const activeTimers = new Set<ReturnType<typeof setInterval>>();
+	const clearAllTimers = () => {
+		for (const t of activeTimers) clearInterval(t);
+		activeTimers.clear();
+	};
+	pi.on("agent_end", clearAllTimers);
+	pi.on("session_shutdown", clearAllTimers);
+
 	pi.registerToolRenderer((toolName, next) => {
 		if (toolName !== "codemode") return next();
 
@@ -113,11 +131,13 @@ export default function (pi: ExtensionAPI) {
 				const code: string = args?.code ?? "";
 				const right = state.startedAt !== undefined ? theme.fg("dim", fmtTimestamp(state.startedAt)) : "";
 				if (context?.expanded && code.trim()) {
-					const lines = [title, ...theme.fg("toolOutput", code.replace(/\r/g, "").trimEnd()).split("\n")];
-					return new TimestampRow(lines, right);
+					const codeLines = code.replace(/\r/g, "").trimEnd().split("\n").map((l) => theme.fg("toolOutput", l));
+					return new TimestampRow([title, ...codeLines], right);
 				}
 				const lines = code.split("\n").filter((l) => l.trim() && !l.trim().startsWith("// @options")).length;
-				const label = lines ? `${title} ${theme.fg("muted", `(${lines} lines)`)}` : title;
+				const label = lines
+					? `${title} ${theme.fg("muted", `(${lines} code line${lines === 1 ? "" : "s"})`)}`
+					: title;
 				return new TimestampRow([label], right);
 			},
 
@@ -126,8 +146,25 @@ export default function (pi: ExtensionAPI) {
 				if (context && !context.state) context.state = {};
 				const state = context?.state;
 				const started: number | undefined = state?.startedAt;
-				if (!options.isPartial && state && state.endedAt === undefined) {
-					state.endedAt = Date.now();
+				if (options.isPartial) {
+					if (state && !state.timer && typeof context?.invalidate === "function") {
+						const invalidate = context.invalidate;
+						const timer = setInterval(() => {
+							invalidate();
+						}, 250);
+						(timer as any).unref?.();
+						state.timer = timer;
+						activeTimers.add(timer);
+					}
+				} else if (state) {
+					if (state.timer) {
+						clearInterval(state.timer);
+						activeTimers.delete(state.timer);
+						state.timer = undefined;
+					}
+					if (state.endedAt === undefined) {
+						state.endedAt = Date.now();
+					}
 				}
 				const ts = options.isPartial ? Date.now() : (state?.endedAt ?? Date.now());
 				const elapsed =
@@ -158,7 +195,7 @@ export default function (pi: ExtensionAPI) {
 				if (failed.length) head += theme.fg("error", ` (${failed.length} failed)`);
 				const outputLines = output ? output.split("\n").length : 0;
 				if (outputLines > 0) {
-					head += theme.fg("dim", ` · ${outputLines} line${outputLines === 1 ? "" : "s"}`);
+					head += theme.fg("dim", ` · ${outputLines} output line${outputLines === 1 ? "" : "s"}`);
 				}
 				const d = fmtDuration(elapsed);
 				if (d) head += theme.fg("dim", ` · ${d}`);
@@ -185,10 +222,17 @@ export default function (pi: ExtensionAPI) {
 					if (cd) line += ` ${theme.fg("dim", cd)}`;
 					if (call.cost) line += ` ${theme.fg("dim", fmtCost(call.cost))}`;
 					parts.push(line);
-					if (call.error) parts.push(`    ${theme.fg("error", call.error.split("\n").join("\n    "))}`);
+					if (call.error) {
+						for (const errLine of call.error.replace(/\r/g, "").split("\n")) {
+							parts.push(`    ${theme.fg("error", errLine)}`);
+						}
+					}
 				}
 				if (output) {
-					parts.push(theme.fg(context?.isError ? "error" : "toolOutput", output));
+					const color = context?.isError ? "error" : "toolOutput";
+					for (const outLine of output.replace(/\r/g, "").split("\n")) {
+						parts.push(theme.fg(color, outLine));
+					}
 				}
 				const full = result?.details?.fullOutputPath;
 				if (full) parts.push(theme.fg("muted", `Full output: ${full}`));
