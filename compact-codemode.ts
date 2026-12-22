@@ -7,6 +7,7 @@
  *   collapsed:  codemode (14 lines)          ->  ✓ 12 calls · $0.02
  *   expanded (ctrl+o): full script, every nested call with args/errors, full output.
  *
+ * The call line carries a right-aligned start timestamp (time-only for today).
  * Other tools are untouched (delegates to next()).
  */
 
@@ -14,9 +15,6 @@ import type { CodemodeToolDetails, ExtensionAPI } from "@earendil-works/pi-codin
 import { truncateToWidth, visibleWidth, type Component } from "@earendil-works/pi-tui";
 
 const SCRIPT_HEADER = /^Script (completed|failed)\nWall time [\d.]+ seconds\nOutput:\n$/;
-
-/** Start of each run, by tool-call id, for elapsed display while a script runs. */
-const startTimes = new Map<string, number>();
 
 /** Wall time reported by the "Script completed\nWall time X seconds" header, in ms. */
 function headerWallTime(result: any): number | undefined {
@@ -40,14 +38,18 @@ function scriptOutput(result: any): string {
 		.trim();
 }
 
-/** Local ISO-style timestamp, e.g. 2026-12-22 14:32:07. */
-function fmtTimestamp(ms: number): string {
+/** Local timestamp: HH:MM:SS for today, YYYY-MM-DD HH:MM:SS otherwise. */
+function fmtTimestamp(ms: number, now: number = Date.now()): string {
 	const d = new Date(ms);
-	const p = (n: number) => String(n).padStart(2, "0");
-	return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+	const n = new Date(now);
+	const p = (v: number) => String(v).padStart(2, "0");
+	const time = `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+	const sameDay =
+		d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate();
+	return sameDay ? time : `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${time}`;
 }
 
-/** Lines with a right-aligned timestamp on the first line, optionally background-filled. */
+/** Lines with an optional right-aligned label on the first line, optionally background-filled. */
 class TimestampRow implements Component {
 	constructor(
 		private lines: string[],
@@ -56,6 +58,10 @@ class TimestampRow implements Component {
 	) {}
 	invalidate() {}
 	render(width: number): string[] {
+		if (!this.right) {
+			const out = this.lines.map((line) => truncateToWidth(line, width));
+			return this.bg ? out.map((l) => this.bg!(l)) : out;
+		}
 		const rw = visibleWidth(this.right);
 		const out = this.lines.map((line, i) => {
 			if (i > 0) return truncateToWidth(line, width);
@@ -97,13 +103,15 @@ export default function (pi: ExtensionAPI) {
 
 		return {
 			renderCall(args: any, theme: any, context: any) {
-				if (context?.id && !startTimes.has(context.id)) {
-					startTimes.set(context.id, Date.now());
+				// Shared renderer state per tool row; persisted across call/result renders.
+				if (context && !context.state) context.state = {};
+				const state = context?.state ?? {};
+				if (state.startedAt === undefined) {
+					state.startedAt = Date.now();
 				}
 				const title = theme.fg("toolTitle", theme.bold("codemode"));
 				const code: string = args?.code ?? "";
-				const started = context?.id !== undefined ? startTimes.get(context.id) : undefined;
-				const right = theme.fg("dim", fmtTimestamp(started ?? Date.now()));
+				const right = state.startedAt !== undefined ? theme.fg("dim", fmtTimestamp(state.startedAt)) : "";
 				if (context?.expanded && code.trim()) {
 					const lines = [title, ...theme.fg("toolOutput", code.replace(/\r/g, "").trimEnd()).split("\n")];
 					return new TimestampRow(lines, right);
@@ -115,20 +123,24 @@ export default function (pi: ExtensionAPI) {
 
 			renderResult(result: any, options: any, theme: any, context: any) {
 				const calls: CodemodeToolDetails["calls"] = result?.details?.calls ?? [];
-				const started = context?.id !== undefined ? startTimes.get(context.id) : undefined;
-				const elapsed = headerWallTime(result) ?? (started !== undefined ? Date.now() - started : undefined);
-
-				const startedTs = started ?? Date.now();
-				const right = theme.fg("muted", fmtTimestamp(startedTs));
+				const state = context?.state;
+				const started: number | undefined = state?.startedAt;
+				const elapsed =
+					headerWallTime(result) ??
+					context?.durationMs ??
+					(started !== undefined ? Date.now() - started : undefined);
+				const ts = started ?? (context?.durationMs !== undefined ? Date.now() - context.durationMs : Date.now());
+				const right = theme.fg("muted", fmtTimestamp(ts));
 
 				if (options.isPartial) {
 					const d = fmtDuration(elapsed);
+					const active = calls.filter((c) => c.status === "running").pop();
+					const label = active?.name ?? `(${calls.length} calls)`;
 					return new TimestampRow(
-						[theme.fg("warning", `… running (${calls.length} calls)${d ? ` · ${d}` : ""}`)],
+						[theme.fg("warning", `… running ${label}${d ? ` · ${d}` : ""}`)],
 						right,
 					);
 				}
-				if (context?.id !== undefined) startTimes.delete(context.id);
 
 				const output = scriptOutput(result);
 				const failed = calls.filter((c) => c.status === "error");
@@ -136,8 +148,14 @@ export default function (pi: ExtensionAPI) {
 				const isError = Boolean(context?.isError) || failed.length > 0;
 
 				let head = isError ? theme.fg("error", "✗") : theme.fg("success", "✓");
-				head += theme.fg("dim", ` ${calls.length} call${calls.length === 1 ? "" : "s"}`);
+				if (calls.length > 0) {
+					head += theme.fg("dim", ` ${calls.length} call${calls.length === 1 ? "" : "s"}`);
+				}
 				if (failed.length) head += theme.fg("error", ` (${failed.length} failed)`);
+				const outputLines = output ? output.split("\n").length : 0;
+				if (outputLines > 0) {
+					head += theme.fg("dim", ` · ${outputLines} line${outputLines === 1 ? "" : "s"}`);
+				}
 				const d = fmtDuration(elapsed);
 				if (d) head += theme.fg("dim", ` · ${d}`);
 				if (cost > 0) head += theme.fg("dim", ` · ${fmtCost(cost)}`);
@@ -148,7 +166,9 @@ export default function (pi: ExtensionAPI) {
 					if (isError) {
 						const firstErr =
 							failed[0]?.error ?? output.split("\n").find((l) => l.trim()) ?? "script failed";
-						parts.push(`  ${theme.fg("error", firstErr.split("\n")[0])}`);
+						const name = failed[0]?.name;
+						const msg = firstErr.split("\n")[0];
+						parts.push(`  ${theme.fg("error", name ? `${name}: ${msg}` : msg)}`);
 					}
 					return new TimestampRow(parts, right);
 				}
@@ -157,8 +177,8 @@ export default function (pi: ExtensionAPI) {
 				for (const call of calls) {
 					let line = `${statusIcon(call.status, theme)} ${theme.fg("toolTitle", call.name)}`;
 					if (call.args) line += ` ${theme.fg("muted", call.args)}`;
-					const d = fmtDuration(call.durationMs);
-					if (d) line += ` ${theme.fg("dim", d)}`;
+					const cd = fmtDuration(call.durationMs);
+					if (cd) line += ` ${theme.fg("dim", cd)}`;
 					if (call.cost) line += ` ${theme.fg("dim", fmtCost(call.cost))}`;
 					parts.push(line);
 					if (call.error) parts.push(`    ${theme.fg("error", call.error.split("\n").join("\n    "))}`);

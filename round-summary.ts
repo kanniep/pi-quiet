@@ -6,6 +6,8 @@
  *
  *   ⟲ 3 turns · 42.3s · in 12.5k · out 1.2k · cache 97% (156k) · $0.42
  *
+ * plus a right-aligned start timestamp (time-only for today).
+ *
  * Usage accumulates from every assistant message and every tool result that
  * reports usage (nested model calls inside codemode scripts count too).
  */
@@ -39,14 +41,25 @@ function fmtCost(cost: number): string {
 	return `$${cost.toFixed(2)}`;
 }
 
-/** Local ISO-style timestamp, e.g. 2026-12-22 14:32:07. */
-function fmtTimestamp(ms: number): string {
+/** Local timestamp: HH:MM:SS for today, YYYY-MM-DD HH:MM:SS otherwise. */
+function fmtTimestamp(ms: number, now: number = Date.now()): string {
 	const d = new Date(ms);
-	const p = (n: number) => String(n).padStart(2, "0");
-	return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+	const n = new Date(now);
+	const p = (v: number) => String(v).padStart(2, "0");
+	const time = `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+	const sameDay =
+		d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate();
+	return sameDay ? time : `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${time}`;
 }
 
-/** One shaded strip: left summary, right-aligned timestamp, filled edge to edge. */
+function fmtDuration(ms: number): string {
+	if (ms < 1000) return `${Math.round(ms)}ms`;
+	const s = ms / 1000;
+	if (s < 60) return `${s.toFixed(1)}s`;
+	return `${Math.floor(s / 60)}m${Math.round(s % 60)}s`;
+}
+
+/** One shaded strip: left summary, optional right-aligned timestamp, filled edge to edge. */
 class SummaryStrip implements Component {
 	constructor(
 		private left: string,
@@ -55,18 +68,15 @@ class SummaryStrip implements Component {
 	) {}
 	invalidate() {}
 	render(width: number): string[] {
+		if (!this.right) {
+			const padded = this.left + " ".repeat(Math.max(0, width - visibleWidth(this.left)));
+			return [this.bg(truncateToWidth(padded, width))];
+		}
 		const rw = visibleWidth(this.right);
 		const left = truncateToWidth(this.left, Math.max(0, width - rw - 1));
 		const gap = Math.max(1, width - visibleWidth(left) - rw);
 		return [this.bg(left + " ".repeat(gap) + this.right)];
 	}
-}
-
-function fmtDuration(ms: number): string {
-	if (ms < 1000) return `${Math.round(ms)}ms`;
-	const s = ms / 1000;
-	if (s < 60) return `${s.toFixed(1)}s`;
-	return `${Math.floor(s / 60)}m${Math.round(s % 60)}s`;
 }
 
 export default function (pi: ExtensionAPI) {
@@ -100,13 +110,16 @@ export default function (pi: ExtensionAPI) {
 		parts.push(theme.fg("accent", fmtCost(d.cost)));
 		if (d.aborted) parts.push(theme.fg("warning", "aborted"));
 
+		// Start time from the entry; for older entries fall back to the session entry timestamp.
+		let ts = d.timestamp;
+		if (ts === undefined && typeof entry?.timestamp === "string") {
+			const parsed = Date.parse(entry.timestamp);
+			if (Number.isFinite(parsed)) ts = parsed;
+		}
+		const right = ts !== undefined ? `${theme.fg("dim", fmtTimestamp(ts))} ` : "";
+
 		// Shaded block so it reads as a status strip, not agent prose.
-		const ts = d.timestamp ?? Date.now();
-		return new SummaryStrip(
-			` ${parts.join(sep)}`,
-			`${theme.fg("dim", fmtTimestamp(ts))} `,
-			(text) => theme.bg("customMessageBg", text),
-		);
+		return new SummaryStrip(` ${parts.join(sep)}`, right, (text) => theme.bg("customMessageBg", text));
 	});
 
 	pi.on("agent_start", async (_event: any, _ctx: any) => {
