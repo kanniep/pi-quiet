@@ -34,3 +34,14 @@ git clone git@github.com:kanniep/pi-quiet.git ~/.pi/agent/extensions/pi-quiet
 ## Sync across machines (yadm)
 The dotfiles bootstrap clones/pulls this repo into `~/.pi/agent/extensions/pi-quiet`.
 After `yadm clone` it runs automatically; after `yadm pull` run `yadm bootstrap`.
+
+## Development
+
+```sh
+npm install
+npm run check   # tsc --noEmit + node --test test/*.test.mjs
+```
+
+Tests load the extensions through `jiti` and render against real `pi-tui`
+components with a fake ANSI theme, asserting width/background invariants,
+timestamp semantics, live-tick timer lifecycle, and label formatting.

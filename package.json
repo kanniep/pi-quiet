@@ -4,8 +4,35 @@
   "description": "Quiet pi TUI: one-line codemode rows and a per-round summary strip (turns, time, tokens, cache hit, cost).",
   "type": "module",
   "license": "MIT",
-  "repository": { "type": "git", "url": "git+https://github.com/kanniep/pi-quiet.git" },
-  "keywords": ["pi-package", "pi-extension", "pi", "tui"],
-  "pi": { "extensions": ["./compact-codemode.ts", "./round-summary.ts"] },
-  "engines": { "node": ">=22.19.0" }
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kanniep/pi-quiet.git"
+  },
+  "keywords": [
+    "pi-package",
+    "pi-extension",
+    "pi",
+    "tui"
+  ],
+  "pi": {
+    "extensions": [
+      "./compact-codemode.ts",
+      "./round-summary.ts"
+    ]
+  },
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "typecheck": "tsc --noEmit",
+    "check": "npm run typecheck && npm test"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "1.11.0",
+    "@earendil-works/pi-tui": "1.11.0",
+    "@types/node": "^22.10.0",
+    "jiti": "^2.4.0",
+    "typescript": "^5.6.0"
+  }
 }
