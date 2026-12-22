@@ -13,14 +13,17 @@ function setup() {
 
 const okResult = { content: [{ type: "text", text: "ok" }], details: { calls: [{ status: "ok" }] } };
 
-test("collapsed call label counts code lines, pluralizes, skips @options/blank", () => {
+test("collapsed call label counts lines, pluralizes, skips @options/blank, shows identity", () => {
 	const { r } = setup();
 	const ctx = {};
-	const one = r.renderCall({ code: "return 1;" }, theme, ctx).render(80)[0];
-	assert.match(one, /\(1 code line\)/);
+	const one = stripAnsi(r.renderCall({ code: "return 1;" }, theme, ctx).render(80)[0]);
+	assert.match(one, /\(1 line\)/);
+	assert.doesNotMatch(one, /tools\./);
 	assert.ok(ctx.state.startedAt > 0);
-	const two = r.renderCall({ code: "// @options: {}\n\nconst a = 1;\nreturn a;" }, theme, {}).render(80)[0];
-	assert.match(two, /\(2 code lines\)/);
+	const two = stripAnsi(r.renderCall({ code: "// @options: {}\n\nconst a = 1;\nreturn a;" }, theme, {}).render(80)[0]);
+	assert.match(two, /\(2 lines\)/);
+	const id = stripAnsi(r.renderCall({ code: "const x = await tools.bash({ command: \"ls\" });\nreturn x;" }, theme, {}).render(80)[0]);
+	assert.match(id, /\(2 lines\) · tools\.bash/);
 });
 
 test("result timestamp is completion time, frozen across re-renders", async () => {
@@ -52,8 +55,9 @@ test("elapsed prefers header wall time, strips header from output count", () => 
 	};
 	const line = r.renderResult(res, { isPartial: false, expanded: false }, theme, ctx).render(80)[0];
 	assert.match(line, /· 200ms/);
-	assert.match(line, /1 output line/);
+	assert.match(line, /· hello/);
 	assert.doesNotMatch(line, /Script completed/);
+	assert.doesNotMatch(line, /output line/);
 });
 
 test("elapsed falls back to context.durationMs", () => {
@@ -71,8 +75,66 @@ test("collapsed errors surface failing call name and first error line", () => {
 	const lines = r.renderResult(res, { isPartial: false, expanded: false }, theme, {}).render(120).map(stripAnsi);
 	assert.match(lines[0], /✗/);
 	assert.match(lines[0], /1 call \(1 failed\)/);
+	assert.doesNotMatch(lines[0], /output line/);
 	assert.match(lines[1], /bash: boom line1/);
 	assert.doesNotMatch(lines.join("\n"), /line2/);
+});
+
+test("collapsed outcome shows return value and (+N earlier) disclosure", () => {
+	const { r } = setup();
+	const multi = {
+		content: [{ type: "text", text: "a\nb\nworld\n" }],
+		details: { calls: [{ status: "ok" }, { status: "ok" }] },
+	};
+	const line = stripAnsi(r.renderResult(multi, { isPartial: false, expanded: false }, theme, {}).render(120)[0]);
+	assert.match(line, /✓ 2 calls/);
+	assert.match(line, /· world \(\+2 earlier\)/);
+	assert.doesNotMatch(line, /output line/);
+	const single = stripAnsi(r.renderResult(okResult, { isPartial: false, expanded: false }, theme, {}).render(120)[0]);
+	assert.match(single, /· ok/);
+	assert.doesNotMatch(single, /earlier/);
+	const empty = stripAnsi(r.renderResult({ content: [{ type: "text", text: "" }], details: { calls: [{ status: "ok" }] } }, { isPartial: false, expanded: false }, theme, {}).render(120)[0]);
+	assert.doesNotMatch(empty, /output line|earlier/);
+});
+
+test("long outcome truncates inside Box without breaking width or bg", () => {
+	const { r } = setup();
+	const ctx = { expanded: false };
+	const box = new Box(1, 1, (s) => theme.bg("toolSuccessBg", s));
+	box.addChild(r.renderCall({ code: "return 1;" }, theme, ctx));
+	box.addChild(r.renderResult(
+		{ content: [{ type: "text", text: "y".repeat(120) }], details: { calls: [{ status: "ok" }] } },
+		{ isPartial: false, expanded: false }, theme, ctx,
+	));
+	const lines = box.render(60);
+	assertBoxLines(lines, 60);
+	assert.equal(lines.length, 4); // padding + call + result + padding
+	assert.ok(lines.some((l) => l.includes("...")));
+});
+
+test("running row shows done/total progress only with multiple calls", () => {
+	const { r } = setup();
+	const multi = { details: { calls: [{ status: "ok" }, { status: "ok" }, { name: "bash", status: "running" }, { status: "pending" }] } };
+	const line = stripAnsi(r.renderResult(multi, { isPartial: true }, theme, {}).render(80)[0]);
+	assert.match(line, /… running bash · 2\/4/);
+	const single = { details: { calls: [{ name: "bash", status: "running" }] } };
+	const one = stripAnsi(r.renderResult(single, { isPartial: true }, theme, {}).render(80)[0]);
+	assert.match(one, /… running bash/);
+	assert.doesNotMatch(one, /0\/1/);
+});
+
+test("punctuation-only tail falls back to first informative line (+N more)", () => {
+	const { r } = setup();
+	const json = { content: [{ type: "text", text: '{\n  "a": 1\n}' }], details: { calls: [{ status: "ok" }] } };
+	const line = stripAnsi(r.renderResult(json, { isPartial: false, expanded: false }, theme, {}).render(120)[0]);
+	assert.match(line, /· "a": 1 \(\+2 more\)/);
+	const short = { content: [{ type: "text", text: "x\n}" }], details: { calls: [{ status: "ok" }] } };
+	const two = stripAnsi(r.renderResult(short, { isPartial: false, expanded: false }, theme, {}).render(120)[0]);
+	assert.match(two, /· x \(\+1 more\)/);
+	const punctOnly = { content: [{ type: "text", text: "}" }], details: { calls: [{ status: "ok" }] } };
+	const solo = stripAnsi(r.renderResult(punctOnly, { isPartial: false, expanded: false }, theme, {}).render(120)[0]);
+	assert.match(solo, /· }/);
+	assert.doesNotMatch(solo, /more|earlier/);
 });
 
 test("partial row ticks live and timer stops on completion", async () => {

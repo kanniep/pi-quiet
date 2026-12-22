@@ -4,9 +4,10 @@ Two display-only extensions that make the pi TUI quieter. Neither touches tool e
 
 ## compact-codemode.ts
 Shrinks each `codemode` row from ~25 lines to one:
-- call: `codemode (14 code lines)` + right-aligned start timestamp (`dim`)
-- result: `✓ 12 calls · 34 output lines · 1.4s · $0.02` + right-aligned completion timestamp (`muted`; errors always surface, prefixed with the failing call name)
-- running: `… running tools.grep · 1.2s` (active nested call + live elapsed)
+- call: `codemode (14 lines) · tools.bash` (size + first nested call identity) + right-aligned start timestamp (`dim`)
+- result: `✓ 12 calls · world (+33 earlier) · 1.4s · $0.02` — outcome is the script's return value (last output line), earlier lines disclosed as `(+N earlier)`; right-aligned completion timestamp (`muted`; errors always surface, prefixed with the failing call name)
+- running: `… running bash · 3/5 · 1.2s` (active nested call, done/total progress, live elapsed ticked every 250ms)
+- outcome preview falls back to the first informative line (`+N more`) when the output tail is punctuation-only (multi-line JSON/inspect returns)
 - `ctrl+o` expands the full script, every nested call, and full output.
 
 ## round-summary.ts

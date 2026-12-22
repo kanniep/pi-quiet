@@ -135,9 +135,11 @@ export default function (pi: ExtensionAPI) {
 					return new TimestampRow([title, ...codeLines], right);
 				}
 				const lines = code.split("\n").filter((l) => l.trim() && !l.trim().startsWith("// @options")).length;
-				const label = lines
-					? `${title} ${theme.fg("muted", `(${lines} code line${lines === 1 ? "" : "s"})`)}`
-					: title;
+				// Identity: first nested tools.X call in the script (Law 2: what ran, not just size).
+				const identity = code.match(/tools\.([\w.]+)\s*\(/)?.[1];
+				const label =
+					(lines ? `${title} ${theme.fg("muted", `(${lines} line${lines === 1 ? "" : "s"})`)}` : title) +
+					(identity ? theme.fg("muted", ` · tools.${identity}`) : "");
 				return new TimestampRow([label], right);
 			},
 
@@ -176,9 +178,11 @@ export default function (pi: ExtensionAPI) {
 				if (options.isPartial) {
 					const d = fmtDuration(elapsed);
 					const active = calls.filter((c) => c.status === "running").pop();
+					const done = calls.filter((c) => c.status === "ok" || c.status === "error").length;
+					const progress = active && calls.length > 1 ? ` · ${done}/${calls.length}` : "";
 					const label = active?.name ?? `(${calls.length} calls)`;
 					return new TimestampRow(
-						[theme.fg("warning", `… running ${label}${d ? ` · ${d}` : ""}`)],
+						[theme.fg("warning", `… running ${label}${progress}${d ? ` · ${d}` : ""}`)],
 						right,
 					);
 				}
@@ -193,9 +197,23 @@ export default function (pi: ExtensionAPI) {
 					head += theme.fg("dim", ` ${calls.length} call${calls.length === 1 ? "" : "s"}`);
 				}
 				if (failed.length) head += theme.fg("error", ` (${failed.length} failed)`);
-				const outputLines = output ? output.split("\n").length : 0;
-				if (outputLines > 0) {
-					head += theme.fg("dim", ` · ${outputLines} output line${outputLines === 1 ? "" : "s"}`);
+				// Outcome (Law 3): the script's return value = last non-empty output line;
+				// earlier lines become a dim disclosure instead of a bare count.
+				if (!isError && output) {
+					const outLines = output.replace(/\r/g, "").trimEnd().split("\n");
+					const nonEmpty = outLines.map((l) => l.trim()).filter(Boolean);
+					const isPunct = (l: string) => /^[\p{P}\p{S}\s]+$/u.test(l);
+					const tail = nonEmpty[nonEmpty.length - 1];
+					// Multi-line JSON/inspect returns end in brackets: preview the first
+					// informative line instead, disclosed as (+N more).
+					const firstInfo = nonEmpty.find((l) => !isPunct(l));
+					const useHead = tail !== undefined && isPunct(tail) && firstInfo !== undefined && firstInfo !== tail;
+					const shown = useHead ? firstInfo : tail;
+					if (shown) {
+						head += theme.fg("dim", ` · ${shown}`);
+						const hidden = outLines.length - 1;
+						if (hidden > 0) head += theme.fg("dim", useHead ? ` (+${hidden} more)` : ` (+${hidden} earlier)`);
+					}
 				}
 				const d = fmtDuration(elapsed);
 				if (d) head += theme.fg("dim", ` · ${d}`);
