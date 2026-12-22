@@ -123,13 +123,17 @@ export default function (pi: ExtensionAPI) {
 
 			renderResult(result: any, options: any, theme: any, context: any) {
 				const calls: CodemodeToolDetails["calls"] = result?.details?.calls ?? [];
+				if (context && !context.state) context.state = {};
 				const state = context?.state;
 				const started: number | undefined = state?.startedAt;
+				if (!options.isPartial && state && state.endedAt === undefined) {
+					state.endedAt = Date.now();
+				}
+				const ts = options.isPartial ? Date.now() : (state?.endedAt ?? Date.now());
 				const elapsed =
 					headerWallTime(result) ??
 					context?.durationMs ??
-					(started !== undefined ? Date.now() - started : undefined);
-				const ts = started ?? (context?.durationMs !== undefined ? Date.now() - context.durationMs : Date.now());
+					(started !== undefined ? ts - started : undefined);
 				const right = theme.fg("muted", fmtTimestamp(ts));
 
 				if (options.isPartial) {

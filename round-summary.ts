@@ -6,7 +6,7 @@
  *
  *   ⟲ 3 turns · 42.3s · in 12.5k · out 1.2k · cache 97% (156k) · $0.42
  *
- * plus a right-aligned start timestamp (time-only for today).
+ * plus a right-aligned completion timestamp (time-only for today).
  *
  * Usage accumulates from every assistant message and every tool result that
  * reports usage (nested model calls inside codemode scripts count too).
@@ -110,7 +110,7 @@ export default function (pi: ExtensionAPI) {
 		parts.push(theme.fg("accent", fmtCost(d.cost)));
 		if (d.aborted) parts.push(theme.fg("warning", "aborted"));
 
-		// Start time from the entry; for older entries fall back to the session entry timestamp.
+		// Completion time from the entry; for older entries fall back to the session entry timestamp.
 		let ts = d.timestamp;
 		if (ts === undefined && typeof entry?.timestamp === "string") {
 			const parsed = Date.parse(entry.timestamp);
@@ -141,10 +141,11 @@ export default function (pi: ExtensionAPI) {
 
 	pi.on("agent_settled", async (event: any, _ctx: any) => {
 		if (round.startedAt === null || round.turns === 0) return;
+		const now = Date.now();
 		pi.appendEntry("round-summary", {
 			turns: round.turns,
-			timestamp: round.startedAt,
-			durationMs: Date.now() - round.startedAt,
+			timestamp: now,
+			durationMs: now - round.startedAt,
 			input: round.input,
 			output: round.output,
 			cacheRead: round.cacheRead,
