@@ -11,7 +11,7 @@
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { Box, Text } from "@earendil-works/pi-tui";
+import { truncateToWidth, visibleWidth, type Component } from "@earendil-works/pi-tui";
 
 interface RoundData {
 	turns: number;
@@ -39,6 +39,29 @@ function fmtCost(cost: number): string {
 	return `$${cost.toFixed(2)}`;
 }
 
+/** Local ISO-style timestamp, e.g. 2026-12-22 14:32:07. */
+function fmtTimestamp(ms: number): string {
+	const d = new Date(ms);
+	const p = (n: number) => String(n).padStart(2, "0");
+	return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+
+/** One shaded strip: left summary, right-aligned timestamp, filled edge to edge. */
+class SummaryStrip implements Component {
+	constructor(
+		private left: string,
+		private right: string,
+		private bg: (s: string) => string,
+	) {}
+	invalidate() {}
+	render(width: number): string[] {
+		const rw = visibleWidth(this.right);
+		const left = truncateToWidth(this.left, Math.max(0, width - rw - 1));
+		const gap = Math.max(1, width - visibleWidth(left) - rw);
+		return [this.bg(left + " ".repeat(gap) + this.right)];
+	}
+}
+
 function fmtDuration(ms: number): string {
 	if (ms < 1000) return `${Math.round(ms)}ms`;
 	const s = ms / 1000;
@@ -53,6 +76,7 @@ export default function (pi: ExtensionAPI) {
 		const d = entry.data as {
 			turns: number;
 			durationMs: number;
+			timestamp?: number;
 			input: number;
 			output: number;
 			cacheRead: number;
@@ -77,9 +101,12 @@ export default function (pi: ExtensionAPI) {
 		if (d.aborted) parts.push(theme.fg("warning", "aborted"));
 
 		// Shaded block so it reads as a status strip, not agent prose.
-		const box = new Box(1, 0, (text) => theme.bg("customMessageBg", text));
-		box.addChild(new Text(parts.join(sep), 0, 0));
-		return box;
+		const ts = d.timestamp ?? Date.now();
+		return new SummaryStrip(
+			` ${parts.join(sep)}`,
+			`${theme.fg("dim", fmtTimestamp(ts))} `,
+			(text) => theme.bg("customMessageBg", text),
+		);
 	});
 
 	pi.on("agent_start", async (_event: any, _ctx: any) => {
@@ -103,6 +130,7 @@ export default function (pi: ExtensionAPI) {
 		if (round.startedAt === null || round.turns === 0) return;
 		pi.appendEntry("round-summary", {
 			turns: round.turns,
+			timestamp: round.startedAt,
 			durationMs: Date.now() - round.startedAt,
 			input: round.input,
 			output: round.output,

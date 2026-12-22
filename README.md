@@ -4,16 +4,18 @@ Two display-only extensions that make the pi TUI quieter. Neither touches tool e
 
 ## compact-codemode.ts
 Shrinks each `codemode` row from ~25 lines to one:
-- call: `codemode (14 lines)`
-- result: `✓ 12 calls · 1.4s · $0.02` (errors always surface)
+- call: `codemode (14 lines)` + right-aligned start timestamp
+- result: `✓ 12 calls · 1.4s · $0.02` + right-aligned start timestamp (errors always surface)
 - `ctrl+o` expands the full script, every nested call, and full output.
 
 ## round-summary.ts
 When a round settles, appends a shaded status strip (never sent to the model):
 
-`⟲ 3 turns · 42.3s · in 12.5k · out 1.2k · cache 97% (156k) · $0.42`
+`⟲ 3 turns · 42.3s · in 12.5k · out 1.2k · cache 97% (156k) · $0.42` with the round's start timestamp right-aligned.
 
 Usage sums every assistant message and any tool result reporting usage (nested codemode model calls included).
+
+Timestamps are local `YYYY-MM-DD HH:MM:SS`.
 
 ## Install
 As a pi package (add to `~/.pi/agent/settings.json` `packages`):
