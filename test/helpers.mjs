@@ -26,7 +26,7 @@ export function makePi() {
 		appendEntry: (type, data) => entries.push({ type, data }),
 		registerToolRenderer: (fn) => { renderers.codemode = fn("codemode", () => undefined); },
 		registerEntryRenderer: (_k, fn) => { entryRenderer = fn; },
-		emit: async (ev, e) => { for (const fn of handlers[ev] ?? []) await fn(e, {}); },
+		emit: async (ev, e, ctx = {}) => { for (const fn of handlers[ev] ?? []) await fn(e, ctx); },
 	};
 }
 

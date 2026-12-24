@@ -66,6 +66,14 @@ test("timestamp falls back to session entry ISO timestamp", () => {
 	assert.ok(line.includes(localTime(Date.parse(iso))), "uses parsed entry.timestamp");
 });
 
+test("minute boundary rounds to 2m0s, never 1m60s", () => {
+	const pi = setup();
+	const data = { turns: 1, durationMs: 119_600, timestamp: Date.now(), input: 10, output: 5, cacheRead: 0, cacheWrite: 0, cost: 0, aborted: false };
+	const line = stripAnsi(pi.entryRenderer({ data }, {}, theme).render(120)[0]);
+	assert.match(line, /2m0s/);
+	assert.doesNotMatch(line, /60s/);
+});
+
 test("strip keeps exact width and bg at wide and narrow widths", () => {
 	const pi = setup();
 	const data = { turns: 4, durationMs: 22700, timestamp: Date.now(), input: 31300, output: 974, cacheRead: 601000, cacheWrite: 0, cost: 0.089, aborted: false };

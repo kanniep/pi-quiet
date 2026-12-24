@@ -38,6 +38,17 @@ function scriptOutput(result: any): string {
 		.trim();
 }
 
+/** Best single-line summary for a nested call error (prefers trailing exit status over leading stdout). */
+function extractErrorSummary(err: string): string {
+	const lines = err.replace(/\r/g, "").split("\n").map((l) => l.trim()).filter(Boolean);
+	if (lines.length === 0) return "error";
+	const last = lines[lines.length - 1];
+	if (/^Command (?:exited with code \d+|timed out|aborted|killed)/i.test(last)) {
+		return last;
+	}
+	return lines[0];
+}
+
 /** Local timestamp: HH:MM:SS for today, YYYY-MM-DD HH:MM:SS otherwise. */
 function fmtTimestamp(ms: number, now: number = Date.now()): string {
 	const d = new Date(ms);
@@ -109,10 +120,49 @@ function statusIcon(status: string, theme: any): string {
 
 export default function (pi: ExtensionAPI) {
 	const activeTimers = new Set<ReturnType<typeof setInterval>>();
+	const startedAtById = new Map<string, number>();
+	const endedAtById = new Map<string, number>();
+
 	const clearAllTimers = () => {
 		for (const t of activeTimers) clearInterval(t);
 		activeTimers.clear();
 	};
+
+	// Hydrate real call/result timestamps from session history so resumed/reloaded
+	// rows do not get stamped with Date.now().
+	const loadTimestamps = (_event: any, ctx: any) => {
+		startedAtById.clear();
+		endedAtById.clear();
+		const entries: any[] = ctx?.sessionManager?.getEntries?.() ?? [];
+		for (const entry of entries) {
+			if (entry?.type !== "message" || !entry.message) continue;
+			const msg = entry.message;
+			const entryMs = typeof entry.timestamp === "string" ? Date.parse(entry.timestamp) : NaN;
+			if (msg.role === "assistant" && Number.isFinite(entryMs) && Array.isArray(msg.content)) {
+				for (const block of msg.content) {
+					if (block?.type === "toolCall" && block.name === "codemode" && typeof block.id === "string") {
+						startedAtById.set(block.id, entryMs);
+					}
+				}
+			} else if (msg.role === "toolResult" && typeof msg.toolCallId === "string") {
+				const ms = typeof msg.timestamp === "number" ? msg.timestamp : entryMs;
+				if (Number.isFinite(ms)) endedAtById.set(msg.toolCallId, ms);
+			}
+		}
+	};
+
+	pi.on("session_start", loadTimestamps);
+	pi.on("session_tree", loadTimestamps);
+	pi.on("tool_execution_start", (event: any) => {
+		if (event?.toolName === "codemode" && typeof event.toolCallId === "string") {
+			startedAtById.set(event.toolCallId, Date.now());
+		}
+	});
+	pi.on("tool_execution_end", (event: any) => {
+		if (event?.toolName === "codemode" && typeof event.toolCallId === "string") {
+			endedAtById.set(event.toolCallId, Date.now());
+		}
+	});
 	pi.on("agent_end", clearAllTimers);
 	pi.on("session_shutdown", clearAllTimers);
 
@@ -124,7 +174,14 @@ export default function (pi: ExtensionAPI) {
 				// Shared renderer state per tool row; persisted across call/result renders.
 				if (context && !context.state) context.state = {};
 				const state = context?.state ?? {};
-				if (state.startedAt === undefined) {
+				const id: string | undefined = typeof context?.toolCallId === "string" ? context.toolCallId : undefined;
+				const knownStart = id ? startedAtById.get(id) : undefined;
+				const knownEnd = id ? endedAtById.get(id) : undefined;
+				if (knownStart !== undefined) {
+					state.startedAt = knownStart;
+				} else if (knownEnd !== undefined && typeof context?.durationMs === "number") {
+					state.startedAt = Math.round(knownEnd - context.durationMs);
+				} else if (state.startedAt === undefined && knownEnd === undefined) {
 					state.startedAt = Date.now();
 				}
 				const title = theme.fg("toolTitle", theme.bold("codemode"));
@@ -164,11 +221,16 @@ export default function (pi: ExtensionAPI) {
 						activeTimers.delete(state.timer);
 						state.timer = undefined;
 					}
-					if (state.endedAt === undefined) {
+					const id: string | undefined = typeof context?.toolCallId === "string" ? context.toolCallId : undefined;
+					const knownEnd = id ? endedAtById.get(id) : undefined;
+					if (knownEnd !== undefined) {
+						state.endedAt = knownEnd;
+					} else if (state.endedAt === undefined) {
 						state.endedAt = Date.now();
 					}
 				}
-				const ts = options.isPartial ? Date.now() : (state?.endedAt ?? Date.now());
+				const id: string | undefined = typeof context?.toolCallId === "string" ? context.toolCallId : undefined;
+				const ts = options.isPartial ? Date.now() : (state?.endedAt ?? (id ? endedAtById.get(id) : undefined) ?? Date.now());
 				const elapsed =
 					headerWallTime(result) ??
 					context?.durationMs ??
@@ -190,16 +252,20 @@ export default function (pi: ExtensionAPI) {
 				const output = scriptOutput(result);
 				const failed = calls.filter((c) => c.status === "error");
 				const cost = calls.reduce((sum, c) => sum + (c.cost ?? 0), 0);
-				const isError = Boolean(context?.isError) || failed.length > 0;
+				const scriptFailed = Boolean(context?.isError);
+				const hasFailure = scriptFailed || failed.length > 0;
+				const failureTone = scriptFailed ? "error" : "warning";
 
-				let head = isError ? theme.fg("error", "✗") : theme.fg("success", "✓");
+				// Outer glyph matches the Box background (script result), while nested failures
+				// still surface in warning color.
+				let head = scriptFailed ? theme.fg("error", "✗") : theme.fg("success", "✓");
 				if (calls.length > 0) {
 					head += theme.fg("dim", ` ${calls.length} call${calls.length === 1 ? "" : "s"}`);
 				}
-				if (failed.length) head += theme.fg("error", ` (${failed.length} failed)`);
+				if (failed.length) head += theme.fg(failureTone, ` (${failed.length} failed)`);
 				// Outcome (Law 3): the script's return value = last non-empty output line;
 				// earlier lines become a dim disclosure instead of a bare count.
-				if (!isError && output) {
+				if (!hasFailure && output) {
 					const outLines = output.replace(/\r/g, "").trimEnd().split("\n");
 					const nonEmpty = outLines.map((l) => l.trim()).filter(Boolean);
 					const isPunct = (l: string) => /^[\p{P}\p{S}\s]+$/u.test(l);
@@ -222,12 +288,12 @@ export default function (pi: ExtensionAPI) {
 
 				if (!options.expanded) {
 					// Collapsed: one summary line; errors always surface.
-					if (isError) {
+					if (hasFailure) {
 						const firstErr =
 							failed[0]?.error ?? output.split("\n").find((l) => l.trim()) ?? "script failed";
 						const name = failed[0]?.name;
-						const msg = firstErr.split("\n")[0];
-						parts.push(`  ${theme.fg("error", name ? `${name}: ${msg}` : msg)}`);
+						const msg = extractErrorSummary(firstErr);
+						parts.push(`  ${theme.fg(failureTone, name ? `${name}: ${msg}` : msg)}`);
 					}
 					return new TimestampRow(parts, right);
 				}

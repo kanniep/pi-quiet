@@ -72,12 +72,53 @@ test("collapsed errors surface failing call name and first error line", () => {
 		content: [{ type: "text", text: "boom line1\nline2" }],
 		details: { calls: [{ name: "bash", status: "error", error: "boom line1\nline2" }] },
 	};
-	const lines = r.renderResult(res, { isPartial: false, expanded: false }, theme, {}).render(120).map(stripAnsi);
+	const lines = r.renderResult(res, { isPartial: false, expanded: false }, theme, { isError: true }).render(120).map(stripAnsi);
 	assert.match(lines[0], /✗/);
 	assert.match(lines[0], /1 call \(1 failed\)/);
 	assert.doesNotMatch(lines[0], /output line/);
 	assert.match(lines[1], /bash: boom line1/);
 	assert.doesNotMatch(lines.join("\n"), /line2/);
+});
+
+test("nested bash exit error prefers trailing exit line and matches green outer glyph", () => {
+	const { r } = setup();
+	const res = {
+		content: [{ type: "text", text: "exit=0" }],
+		details: {
+			calls: [
+				{ name: "edit", status: "ok" },
+				{ name: "bash", status: "error", error: "exit=0\n# tests 19\n# pass 19\n# fail 0\n0\n\n\nCommand exited with code 1" },
+			],
+		},
+	};
+	const lines = r.renderResult(res, { isPartial: false, expanded: false }, theme, { isError: false }).render(120).map(stripAnsi);
+	assert.match(lines[0], /✓ 2 calls \(1 failed\)/);
+	assert.doesNotMatch(lines[0], /✗/);
+	assert.match(lines[1], /bash: Command exited with code 1/);
+	assert.doesNotMatch(lines[1], /exit=0/);
+});
+
+test("hydrates real timestamps from session history on resume/reload", async () => {
+	const { pi, r } = setup();
+	const startIso = "2026-12-22T09:51:26.760Z";
+	const endIso = "2026-12-22T09:51:33.663Z";
+	const startMs = Date.parse(startIso);
+	const endMs = Date.parse(endIso);
+	await pi.emit("session_start", { reason: "resume" }, {
+		sessionManager: {
+			getEntries: () => [
+				{ type: "message", timestamp: startIso, message: { role: "assistant", content: [{ type: "toolCall", id: "call_1", name: "codemode" }] } },
+				{ type: "message", timestamp: endIso, message: { role: "toolResult", toolCallId: "call_1", timestamp: endMs } },
+			],
+		},
+	});
+	const ctx = { toolCallId: "call_1", durationMs: 6903, isError: false };
+	const callLine = stripAnsi(r.renderCall({ code: "await tools.edit({});" }, theme, ctx).render(100)[0]);
+	const resLine = stripAnsi(r.renderResult(okResult, { isPartial: false, expanded: false }, theme, ctx).render(100)[0]);
+	assert.ok(callLine.endsWith(localTime(startMs)), `expected start ${localTime(startMs)} in: ${callLine}`);
+	assert.ok(resLine.endsWith(localTime(endMs)), `expected end ${localTime(endMs)} in: ${resLine}`);
+	assert.equal(ctx.state.startedAt, startMs);
+	assert.equal(ctx.state.endedAt, endMs);
 });
 
 test("collapsed outcome shows return value and (+N earlier) disclosure", () => {

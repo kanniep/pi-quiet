@@ -54,9 +54,9 @@ function fmtTimestamp(ms: number, now: number = Date.now()): string {
 
 function fmtDuration(ms: number): string {
 	if (ms < 1000) return `${Math.round(ms)}ms`;
-	const s = ms / 1000;
-	if (s < 60) return `${s.toFixed(1)}s`;
-	return `${Math.floor(s / 60)}m${Math.round(s % 60)}s`;
+	if (ms < 60000) return `${(ms / 1000).toFixed(1)}s`;
+	const totalSec = Math.round(ms / 1000);
+	return `${Math.floor(totalSec / 60)}m${totalSec % 60}s`;
 }
 
 /** One shaded strip: left summary, optional right-aligned timestamp, filled edge to edge. */
