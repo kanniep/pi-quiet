@@ -186,7 +186,7 @@ export default function (pi: ExtensionAPI) {
 				}
 				const title = theme.fg("toolTitle", theme.bold("codemode"));
 				const code: string = args?.code ?? "";
-				const right = state.startedAt !== undefined ? theme.fg("dim", fmtTimestamp(state.startedAt)) : "";
+				const right = state.startedAt !== undefined ? theme.fg("muted", fmtTimestamp(state.startedAt)) : "";
 				if (context?.expanded && code.trim()) {
 					const codeLines = code.replace(/\r/g, "").trimEnd().split("\n").map((l) => theme.fg("toolOutput", l));
 					return new TimestampRow([title, ...codeLines], right);
@@ -260,7 +260,7 @@ export default function (pi: ExtensionAPI) {
 				// still surface in warning color.
 				let head = scriptFailed ? theme.fg("error", "✗") : theme.fg("success", "✓");
 				if (calls.length > 0) {
-					head += theme.fg("dim", ` ${calls.length} call${calls.length === 1 ? "" : "s"}`);
+					head += theme.fg("muted", ` ${calls.length} call${calls.length === 1 ? "" : "s"}`);
 				}
 				if (failed.length) head += theme.fg(failureTone, ` (${failed.length} failed)`);
 				// Outcome (Law 3): the script's return value = last non-empty output line;
@@ -276,14 +276,14 @@ export default function (pi: ExtensionAPI) {
 					const useHead = tail !== undefined && isPunct(tail) && firstInfo !== undefined && firstInfo !== tail;
 					const shown = useHead ? firstInfo : tail;
 					if (shown) {
-						head += theme.fg("dim", ` · ${shown}`);
+						head += theme.fg("muted", ` · ${shown}`);
 						const hidden = outLines.length - 1;
-						if (hidden > 0) head += theme.fg("dim", useHead ? ` (+${hidden} more)` : ` (+${hidden} earlier)`);
+						if (hidden > 0) head += theme.fg("muted", useHead ? ` (+${hidden} more)` : ` (+${hidden} earlier)`);
 					}
 				}
 				const d = fmtDuration(elapsed);
-				if (d) head += theme.fg("dim", ` · ${d}`);
-				if (cost > 0) head += theme.fg("dim", ` · ${fmtCost(cost)}`);
+				if (d) head += theme.fg("muted", ` · ${d}`);
+				if (cost > 0) head += theme.fg("muted", ` · ${fmtCost(cost)}`);
 				const parts: string[] = [head];
 
 				if (!options.expanded) {
@@ -303,8 +303,8 @@ export default function (pi: ExtensionAPI) {
 					let line = `${statusIcon(call.status, theme)} ${theme.fg("toolTitle", call.name)}`;
 					if (call.args) line += ` ${theme.fg("muted", call.args)}`;
 					const cd = fmtDuration(call.durationMs);
-					if (cd) line += ` ${theme.fg("dim", cd)}`;
-					if (call.cost) line += ` ${theme.fg("dim", fmtCost(call.cost))}`;
+					if (cd) line += ` ${theme.fg("muted", cd)}`;
+					if (call.cost) line += ` ${theme.fg("muted", fmtCost(call.cost))}`;
 					parts.push(line);
 					if (call.error) {
 						for (const errLine of call.error.replace(/\r/g, "").split("\n")) {

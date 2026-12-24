@@ -116,7 +116,7 @@ export default function (pi: ExtensionAPI) {
 			const parsed = Date.parse(entry.timestamp);
 			if (Number.isFinite(parsed)) ts = parsed;
 		}
-		const right = ts !== undefined ? `${theme.fg("dim", fmtTimestamp(ts))} ` : "";
+		const right = ts !== undefined ? `${theme.fg("muted", fmtTimestamp(ts))} ` : "";
 
 		// Shaded block so it reads as a status strip, not agent prose.
 		return new SummaryStrip(` ${parts.join(sep)}`, right, (text) => theme.bg("customMessageBg", text));
